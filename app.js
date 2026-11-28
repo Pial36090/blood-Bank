@@ -1,22 +1,216 @@
 const groups = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
 const $ = id => document.getElementById(id);
 let donors = [];
+let adminDonors = [];
+let ownDonor = null;
 let requests = [];
 let adminRequests = [];
+let statistics = { total_donors: 0, ready_donors: 0, resting_donors: 0, ready_by_blood_group: {} };
 let user = null;
+let client = null;
+let searchGeneration = 0;
 let modalMode = "register";
 let modalOpener = null;
 let toastTimer;
 
+function unwrap(result) {
+  if (result.error) throw new Error(result.error.message);
+  return result.data;
+}
+function appUser(authUser) {
+  if (!authUser) return null;
+  return {
+    id: authUser.id,
+    role: authUser.app_metadata?.role === "admin" ? "admin" : "donor",
+    name: authUser.user_metadata?.full_name || authUser.email || "Donor",
+    email: authUser.email || ""
+  };
+}
+function donorRecord(row) {
+  return {
+    id: row.donor_id || row.id,
+    name: row.full_name,
+    blood: row.blood_group,
+    city: row.location,
+    phone: row.phone || "",
+    contact: row.phone || "",
+    lastDonation: row.last_donation_date || null,
+    available: row.is_manual_available ?? row.availability_status !== "unavailable",
+    role: row.role || "donor",
+    verified: row.is_verified ?? true
+  };
+}
+function requestRecord(row) {
+  return {
+    id: row.id,
+    blood: row.blood_group,
+    city: row.city_area,
+    note: row.note,
+    status: row.status,
+    createdAt: row.created_at
+  };
+}
+async function initializeSupabase() {
+  const response = await fetch("/api/config", { cache: "no-store" });
+  const config = await response.json();
+  if (!response.ok) throw new Error(config.error || `Configuration request failed (${response.status}).`);
+  if (!window.supabase?.createClient) throw new Error("Supabase client library did not load. Check your internet connection and reload.");
+  client = window.supabase.createClient(config.url, config.publishableKey);
+}
 async function api(url, options = {}) {
-  const response = await fetch(url, {
-    credentials: "same-origin",
-    ...options,
-    headers: { ...(options.body ? { "Content-Type": "application/json" } : {}), ...options.headers }
-  });
-  const body = response.status === 204 ? {} : await response.json();
-  if (!response.ok) throw new Error(body.error || `Request failed (${response.status}).`);
-  return body;
+  const method = options.method || "GET";
+  const body = options.body ? JSON.parse(options.body) : {};
+  if (url === "/api/me") {
+    const result = unwrap(await client.auth.getSession());
+    return { user: appUser(result.session?.user) };
+  }
+  const parsedUrl = new URL(url, location.origin);
+  if (parsedUrl.pathname === "/api/donors" && method === "GET") {
+    const rows = unwrap(await client.rpc("search_donors", {
+      p_blood_group: parsedUrl.searchParams.get("blood") || null,
+      p_location: parsedUrl.searchParams.get("city") || null
+    }));
+    return rows.map(donorRecord);
+  }
+  if (url === "/api/admin/donors" && method === "GET") {
+    const rows = unwrap(await client.from("donors").select("*").order("created_at", { ascending: false }));
+    return rows.map(donorRecord);
+  }
+  if (url === "/api/stats" && method === "GET") {
+    const rows = unwrap(await client.rpc("donor_statistics"));
+    return Array.isArray(rows) ? rows[0] : rows;
+  }
+  if (url === "/api/profile" && method === "GET") {
+    if (!user) throw new Error("Donor sign-in required.");
+    const row = unwrap(await client.from("donors").select("*").eq("id", user.id).single());
+    const donor = donorRecord(row);
+    donor.contact = donor.contact || user.email;
+    return donor;
+  }
+  if (url === "/api/requests" && method === "GET") {
+    const rows = unwrap(await client.from("blood_requests").select("*").eq("status", "open")
+      .order("created_at", { ascending: false }).limit(10));
+    return rows.map(requestRecord);
+  }
+  if (url === "/api/admin/requests" && method === "GET") {
+    const rows = unwrap(await client.from("blood_requests").select("*").order("created_at", { ascending: false }));
+    return rows.map(requestRecord);
+  }
+  if (url === "/api/register" && method === "POST") {
+    const result = unwrap(await client.auth.signUp({
+      email: body.email,
+      password: body.password,
+      options: {
+        data: {
+          full_name: body.name.trim(),
+          phone: body.phone.trim(),
+          blood_group: body.blood,
+          location: body.city.trim(),
+          last_donation_date: body.lastDonation,
+          publicly_listed: body.publiclyListed
+        }
+      }
+    }));
+    return { user: appUser(result.user), session: result.session };
+  }
+  if ((url === "/api/login" || url === "/api/admin/login") && method === "POST") {
+    const isAdminLogin = url === "/api/admin/login";
+    const result = unwrap(await client.auth.signInWithPassword({
+      email: body.identifier || body.email,
+      password: body.password
+    }));
+    const signedInUser = appUser(result.user);
+    if (isAdminLogin && signedInUser?.role !== "admin") {
+      unwrap(await client.auth.signOut());
+      user = null;
+      ownDonor = null;
+      adminDonors = [];
+      syncAuthActions();
+      throw new Error("This account does not have administrator access.");
+    }
+    return { user: signedInUser };
+  }
+  if (url === "/api/logout" && method === "POST") {
+    unwrap(await client.auth.signOut());
+    return { ok: true };
+  }
+  if (url === "/api/admin/donors" && method === "POST") {
+    const session = unwrap(await client.auth.getSession()).session;
+    if (!session?.access_token) throw new Error("Administrator sign-in is required.");
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${session.access_token}`
+      },
+      body: JSON.stringify(body)
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || `Request failed (${response.status}).`);
+    return result;
+  }
+  if (url === "/api/profile" && method === "PATCH") {
+    if (!user || user.role !== "donor") throw new Error("Donor sign-in required.");
+    const row = unwrap(await client.from("donors").update({
+      full_name: body.name.trim(),
+      location: body.city.trim(),
+      phone: body.phone.trim()
+    }).eq("id", user.id).select("*").single());
+    return { user: { ...user, name: row.full_name }, donor: donorRecord(row) };
+  }
+  if (url === "/api/profile/donation" && method === "POST") {
+    if (!user || user.role !== "donor") throw new Error("Donor sign-in required.");
+    unwrap(await client.from("donors").update({ last_donation_date: body.date }).eq("id", user.id));
+    return { ok: true };
+  }
+  if (url === "/api/profile/availability" && method === "PATCH") {
+    if (!user || user.role !== "donor") throw new Error("Donor sign-in required.");
+    unwrap(await client.from("donors").update({ is_manual_available: body.available }).eq("id", user.id));
+    return { ok: true };
+  }
+  if (url === "/api/admin/requests" && method === "POST") {
+    const row = unwrap(await client.from("blood_requests").insert({
+      blood_group: body.blood,
+      city_area: body.city.trim(),
+      note: body.note.trim(),
+      created_by: user?.id
+    }).select("*").single());
+    return requestRecord(row);
+  }
+  const requestMatch = url.match(/^\/api\/admin\/requests\/([^/]+)$/);
+  if (requestMatch && method === "PATCH") {
+    const patch = {};
+    if (body.blood !== undefined) patch.blood_group = body.blood;
+    if (body.city !== undefined) patch.city_area = body.city.trim();
+    if (body.note !== undefined) patch.note = body.note.trim();
+    if (body.status !== undefined) patch.status = body.status;
+    const row = unwrap(await client.from("blood_requests").update(patch)
+      .eq("id", decodeURIComponent(requestMatch[1])).select("*").single());
+    return requestRecord(row);
+  }
+  if (requestMatch && method === "DELETE") {
+    unwrap(await client.from("blood_requests").delete().eq("id", decodeURIComponent(requestMatch[1])));
+    return { ok: true };
+  }
+  const donorMatch = url.match(/^\/api\/admin\/donors\/([^/]+)$/);
+  if (donorMatch && method === "PATCH") {
+    const patch = {};
+    if (body.name !== undefined) patch.full_name = body.name.trim();
+    if (body.city !== undefined) patch.location = body.city.trim();
+    if (body.phone !== undefined) patch.phone = body.phone.trim();
+    if (body.blood !== undefined) patch.blood_group = body.blood;
+    if (body.lastDonation !== undefined) patch.last_donation_date = body.lastDonation;
+    if (body.verified !== undefined) patch.is_verified = body.verified;
+    if (body.available !== undefined) patch.is_manual_available = body.available;
+    const row = unwrap(await client.from("donors").update(patch)
+      .eq("id", decodeURIComponent(donorMatch[1])).select("*").single());
+    return donorRecord(row);
+  }
+  if (donorMatch && method === "DELETE") {
+    unwrap(await client.rpc("admin_delete_donor", { p_donor_id: decodeURIComponent(donorMatch[1]) }));
+    return { ok: true };
+  }
+  throw new Error(`Unsupported request: ${method} ${url}`);
 }
 function escapeHtml(value = "") {
   return String(value).replace(/[&<>"']/g, character => ({
@@ -63,42 +257,52 @@ function contactHref(contact) {
 function donorCard(donor) {
   const status = donorStatus(donor);
   const daysLabel = status.days === null ? "First donation" : `${status.days} days ago`;
+  const contact = donor.contact
+    ? `<button class="contact" data-contact="${escapeHtml(donor.id)}">Show contact ↗</button>`
+    : '<span class="contact">Phone not shared</span>';
   return `<article class="card">
     <div class="cardhead"><div class="person"><span class="avatar" aria-hidden="true">${escapeHtml(initials(donor.name))}</span><div>
       <strong class="name">${escapeHtml(donor.name)}${donor.verified ? ' <span title="Verified donor" aria-label="Verified donor" style="color:#23845c">✓</span>' : ""}</strong>
       <span class="loc">⌖ ${escapeHtml(donor.city)}</span></div></div><span class="blood">${escapeHtml(donor.blood)}</span></div>
     <div class="meta"><span>Last donation<strong>${escapeHtml(dateLabel(donor.lastDonation))}</strong></span><span>Time since<strong>${escapeHtml(daysLabel)}</strong></span></div>
-    <div class="cardfoot">${statusBadge(donor)}<button class="contact" data-contact="${donor.id}">Show contact ↗</button></div>
+    <div class="cardfoot">${statusBadge(donor)}${contact}</div>
   </article>`;
 }
-function filteredDonors(blood, city) {
-  const normalizedCity = city.trim().toLowerCase();
-  return donors.filter(donor => (!blood || donor.blood === blood) &&
-    (!normalizedCity || donor.city.toLowerCase().includes(normalizedCity)));
-}
-function renderCards() {
-  const homeMatches = filteredDonors($("hb").value, $("hc").value).slice(0, 3);
-  $("homecards").innerHTML = homeMatches.length
-    ? homeMatches.map(donorCard).join("")
-    : "<p>No donors found. Try a nearby city.</p>";
-  const matches = filteredDonors($("fb").value, $("fc").value);
-  const sort = $("sort").value;
-  if (sort === "ready") matches.sort((a, b) => Number(donorStatus(b).ready) - Number(donorStatus(a).ready));
-  if (sort === "name") matches.sort((a, b) => a.name.localeCompare(b.name));
-  if (sort === "recent") matches.sort((a, b) =>
-    (dayCount(a.lastDonation) ?? -1) - (dayCount(b.lastDonation) ?? -1));
-  $("directory").innerHTML = matches.map(donorCard).join("");
-  $("count").textContent = `Showing ${matches.length} donor${matches.length === 1 ? "" : "s"}`;
+async function renderCards() {
+  const generation = ++searchGeneration;
+  const homeQuery = `/api/donors?blood=${encodeURIComponent($("hb").value)}&city=${encodeURIComponent($("hc").value.trim())}`;
+  const directoryQuery = `/api/donors?blood=${encodeURIComponent($("fb").value)}&city=${encodeURIComponent($("fc").value.trim())}`;
+  try {
+    const [homeMatches, directoryMatches] = await Promise.all([api(homeQuery), api(directoryQuery)]);
+    if (generation !== searchGeneration) return;
+    $("homecards").innerHTML = homeMatches.length
+      ? homeMatches.slice(0, 3).map(donorCard).join("")
+      : "<p>No donors found. Try a nearby city.</p>";
+    const sort = $("sort").value;
+    if (sort === "ready") directoryMatches.sort((a, b) => Number(donorStatus(b).ready) - Number(donorStatus(a).ready));
+    if (sort === "name") directoryMatches.sort((a, b) => a.name.localeCompare(b.name));
+    if (sort === "recent") directoryMatches.sort((a, b) =>
+      (dayCount(a.lastDonation) ?? -1) - (dayCount(b.lastDonation) ?? -1));
+    $("directory").innerHTML = directoryMatches.map(donorCard).join("") || "<p>No donors found. Try a nearby city.</p>";
+    $("count").textContent = `Showing ${directoryMatches.length} donor${directoryMatches.length === 1 ? "" : "s"}`;
+  } catch (error) {
+    if (generation !== searchGeneration) return;
+    saveMessage(error);
+    $("homecards").innerHTML = `<p role="alert">Could not load donors. ${escapeHtml(error.message)}</p>`;
+    $("directory").innerHTML = `<p role="alert">Could not load donors. ${escapeHtml(error.message)}</p>`;
+    $("count").textContent = "";
+  }
 }
 function renderStats() {
-  const ready = donors.filter(donor => donorStatus(donor).ready).length;
-  const resting = donors.length - ready;
-  [["total", donors.length], ["ready", ready], ["itotal", donors.length], ["iready", ready],
-    ["irest", resting], ["atotal", donors.length], ["aready", ready], ["arest", resting]]
+  const total = Number(statistics?.total_donors || 0);
+  const ready = Number(statistics?.ready_donors || 0);
+  const resting = Number(statistics?.resting_donors || 0);
+  [["total", total], ["ready", ready], ["itotal", total], ["iready", ready],
+    ["irest", resting], ["atotal", total], ["aready", ready], ["arest", resting]]
     .forEach(([id, value]) => { $(id).textContent = Number(value).toLocaleString(); });
-  $("cities").textContent = new Set(donors.map(donor => donor.city.split(",").pop().trim())).size.toLocaleString();
-  const counts = groups.map(group => [group, donors.filter(donor =>
-    donor.blood === group && donorStatus(donor).ready).length]);
+  $("cities").textContent = Number(statistics?.listed_areas || 0).toLocaleString();
+  const readyByGroup = statistics?.ready_by_blood_group || {};
+  const counts = groups.map(group => [group, Number(readyByGroup[group] || 0)]);
   const maximum = Math.max(...counts.map(([, count]) => count), 1);
   $("bars").innerHTML = counts.map(([group, count]) =>
     `<div class="bars"><strong style="color:var(--red)">${group}</strong><div class="track"><div class="fill" style="width:${count ? Math.max(8, count / maximum * 100) : 0}%"></div></div><span>${count}</span></div>`
@@ -106,7 +310,7 @@ function renderStats() {
 }
 function renderAdmin() {
   const query = $("adminsearch").value.trim().toLowerCase();
-  const matches = donors.filter(donor =>
+  const matches = adminDonors.filter(donor =>
     `${donor.name} ${donor.city} ${donor.blood} ${donor.contact}`.toLowerCase().includes(query));
   $("rows").innerHTML = matches.map(donor => `<tr>
     <td>${escapeHtml(donor.name)}${donor.verified ? " ✓" : ""}<br><small>${escapeHtml(donor.contact)}</small></td>
@@ -138,7 +342,7 @@ function renderAdminRequests() {
   </tr>`).join("") || '<tr><td colspan="5">No urgent requests have been posted.</td></tr>';
 }
 function renderProfile() {
-  const donor = donors.find(item => item.id === user?.id);
+  const donor = ownDonor;
   if (!donor) return;
   $("welcomename").textContent = donor.name.split(/\s+/)[0];
   $("details").innerHTML = [
@@ -169,6 +373,9 @@ function syncAuthActions() {
 }
 async function refreshDonors() {
   donors = await api("/api/donors");
+  statistics = await api("/api/stats");
+  adminDonors = user?.role === "admin" ? await api("/api/admin/donors") : [];
+  ownDonor = user?.role === "donor" ? await api("/api/profile") : null;
   renderAll();
 }
 function renderPublicRequests() {
@@ -182,6 +389,12 @@ function renderPublicRequests() {
   feed.innerHTML = requests.length
     ? `<strong>Open requests</strong>${requests.map(request => `<div class="activity"><strong>${escapeHtml(request.blood)} needed · ${escapeHtml(request.city)}</strong><small>${escapeHtml(request.note)}</small></div>`).join("")}`
     : '<small>No urgent blood requests are currently posted.</small>';
+  const recent = $("recent-activity");
+  if (recent) {
+    recent.innerHTML = requests.length
+      ? requests.slice(0, 4).map(request => `<div class="activity"><strong>${escapeHtml(request.blood)} needed · ${escapeHtml(request.city)}</strong><small>${escapeHtml(request.status === "open" ? "Open request" : "Recently resolved")}</small></div>`).join("")
+      : "<small>No recent blood requests.</small>";
+  }
 }
 async function loadAdminRequests() {
   adminRequests = await api("/api/admin/requests");
@@ -215,7 +428,7 @@ function openModal(mode) {
   $("mode-label").textContent = isRegister ? "Join our community" : isAdmin ? "Administrator access" : "Welcome back";
   $("modaltitle").textContent = isRegister ? "Become a donor" : isAdmin ? "Admin log in" : "Log in";
   $("modaldesc").textContent = isRegister ? "A few details are all it takes to help someone find you."
-    : isAdmin ? "Sign in with the administrator account configured on the server."
+    : isAdmin ? "Sign in with an administrator account enabled in Supabase."
       : "Sign in to manage your donor details.";
   $("regfields").classList.toggle("hidden", !isRegister);
   $("loginfields").classList.toggle("hidden", isRegister || isAdmin);
@@ -271,13 +484,18 @@ async function submitAuth(event) {
       const result = await api("/api/register", {
         method: "POST",
         body: JSON.stringify({
-          name: data.get("name"), contact: data.get("contact"),
+          name: data.get("name"), email: data.get("email"), phone: data.get("phone") || "",
           blood: data.get("blood"), city: data.get("city"), lastDonation: lastDonation || null,
+          publiclyListed: data.get("publiclyListed") === "on",
           password: data.get("password")
         })
       });
-      user = result.user;
+      user = result.session ? result.user : null;
       closeModal();
+      if (!result.session) {
+        toast("Check your email to confirm your account, then log in.");
+        return;
+      }
       await refreshDonors();
       navigate("dashboard");
       toast("Profile created. Thank you for joining!");
@@ -308,7 +526,7 @@ async function submitAuth(event) {
   }
 }
 async function updateAdminDonor(id) {
-  const donor = donors.find(item => item.id === Number(id));
+  const donor = adminDonors.find(item => String(item.id) === String(id));
   if (!donor) return;
   const action = prompt('Type "edit", "verify", "date", or "delete".');
   if (!action) return;
@@ -331,7 +549,7 @@ async function updateAdminDonor(id) {
       if (name === null) return;
       const city = prompt("City / area", donor.city);
       if (city === null) return;
-      const phone = prompt("Phone", donor.contact);
+      const phone = prompt("Phone", donor.phone);
       if (phone === null) return;
       await api(`/api/admin/donors/${donor.id}`, {
         method: "PATCH", body: JSON.stringify({ name: name.trim(), city: city.trim(), phone: phone.trim() })
@@ -346,20 +564,33 @@ async function updateAdminDonor(id) {
 }
 async function addAdminDonor() {
   const name = prompt("Donor full name");
-  if (!name) return;
+  if (name === null) return;
+  const email = prompt("Donor email for the Supabase invitation");
+  if (email === null) return;
   const blood = prompt(`Blood group: ${groups.join(", ")}`);
   if (!groups.includes((blood || "").trim().toUpperCase())) return toast("Enter a valid blood group.");
   const city = prompt("City / area");
-  if (!city) return;
-  const phone = prompt("Phone number");
-  if (!phone) return;
+  if (city === null) return;
+  const phone = prompt("Phone number (optional)", "");
+  if (phone === null) return;
+  const lastDonation = prompt("Last donation date (YYYY-MM-DD, optional)", "");
+  if (lastDonation === null) return;
+  const publiclyListed = confirm("Has the donor explicitly consented to public listing of their name, phone, blood group, and area? Choose Cancel if not.");
   try {
     await api("/api/admin/donors", {
       method: "POST",
-      body: JSON.stringify({ name: name.trim(), blood: blood.trim().toUpperCase(), city: city.trim(), phone: phone.trim() })
+      body: JSON.stringify({
+        name: name.trim(),
+        email: email.trim(),
+        blood: blood.trim().toUpperCase(),
+        city: city.trim(),
+        phone: phone.trim(),
+        lastDonation: lastDonation.trim() || null,
+        publiclyListed
+      })
     });
     await refreshDonors();
-    toast("Donor added.");
+    toast("Invitation sent. Verify the profile after the donor accepts.");
   } catch (error) { saveMessage(error); }
 }
 async function addRequest() {
@@ -390,6 +621,7 @@ document.addEventListener("click", event => {
       $("fb").value = $("hb").value;
       $("fc").value = $("hc").value;
       navigate("find");
+      renderCards();
     }
   }
   const pageLink = event.target.closest("[data-page]");
@@ -399,7 +631,7 @@ document.addEventListener("click", event => {
   }
   const contactButton = event.target.closest("[data-contact]");
   if (contactButton) {
-    const donor = donors.find(item => item.id === Number(contactButton.dataset.contact));
+    const donor = donors.find(item => String(item.id) === contactButton.dataset.contact);
     if (donor) contactButton.outerHTML = `<a class="contact" href="${escapeHtml(contactHref(donor.contact))}">${escapeHtml(donor.contact)}</a>`;
   }
   const editButton = event.target.closest("[data-edit]");
@@ -468,13 +700,13 @@ $("available").addEventListener("change", async event => {
   } catch (error) { saveMessage(error); renderProfile(); }
 });
 $("editprofile").addEventListener("click", async () => {
-  const donor = donors.find(item => item.id === user?.id);
+  const donor = ownDonor;
   if (!donor) return;
   const name = prompt("Full name", donor.name);
   if (name === null) return;
   const city = prompt("City / area", donor.city);
   if (city === null) return;
-  const phone = prompt("Phone", donor.contact);
+  const phone = prompt("Phone", donor.phone);
   if (phone === null) return;
   try {
     const result = await api("/api/profile", {
@@ -499,6 +731,9 @@ $("logout-action").addEventListener("click", async () => {
   try {
     await api("/api/logout", { method: "POST" });
     user = null;
+    adminDonors = [];
+    adminRequests = [];
+    ownDonor = null;
     syncAuthActions();
     history.pushState({}, "", "/");
     setPage("home");
@@ -524,10 +759,17 @@ function routeFromLocation() {
 }
 async function start() {
   try {
-    const [donorList, requestList, identity] = await Promise.all([api("/api/donors"), api("/api/requests"), api("/api/me")]);
+    await initializeSupabase();
+    const identity = await api("/api/me");
+    user = identity.user;
+    const [donorList, requestList, donorStats] = await Promise.all([
+      api("/api/donors"), api("/api/requests"), api("/api/stats")
+    ]);
     donors = donorList;
     requests = requestList;
-    user = identity.user;
+    statistics = donorStats;
+    adminDonors = user?.role === "admin" ? await api("/api/admin/donors") : [];
+    ownDonor = user?.role === "donor" ? await api("/api/profile") : null;
     renderAll();
     routeFromLocation();
   } catch (error) {

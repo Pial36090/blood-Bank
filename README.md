@@ -1,17 +1,49 @@
 # Vitalis Blood Bank
 
+## Connect Supabase
+
+The website uses Supabase Auth and Postgres for donor accounts, public donor search, analytics, and urgent blood requests. It uses a public client key in the browser; never put a `service_role` key in client-side code.
+
+1. In Supabase **SQL Editor**, run the contents of `supabase/migrations/20261128231000_create_donors.sql`.
+2. Then run `supabase/migrations/20261128232000_add_requests_and_stats.sql`.
+3. Then run `supabase/migrations/20261128234500_align_donor_fields_and_roles.sql`.
+4. In **Authentication → Providers**, enable email/password sign-in. Set the Site URL and allowed redirect URLs for your local or deployed website.
+5. Create an account through the website. Email confirmation may be required, depending on your Supabase Auth settings.
+6. To give an existing account admin access, run this from SQL Editor, replacing the email:
+
+   ```sql
+   begin;
+
+   update public.donors as d
+   set role = 'admin'
+   from auth.users as u
+   where d.id = u.id and u.email = 'admin@example.com';
+
+   update auth.users
+   set raw_app_meta_data = coalesce(raw_app_meta_data, '{}'::jsonb) || '{"role":"admin"}'::jsonb
+   where email = 'admin@example.com';
+
+   commit;
+   ```
+
+   Sign out and back in so the account receives the admin role in its session.
+
+The `donors` table uses `location`, `is_manual_available`, and a protected `role` column. A donor must consent to public listing during registration, and an admin must verify the profile before it appears in public search. The admin dashboard can invite, edit, verify, and delete donor accounts. Invitations require `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`) in the server environment; the app verifies the caller's admin role before using it. Admin-only operations and public visibility are enforced by database policies, not just by the UI.
+
 ## Run locally
 
 Requires Node.js 22.13 or newer.
 
-```powershell
-$env:ADMIN_EMAIL = "admin@example.com"
-$env:ADMIN_PASSWORD = "use-a-unique-password-at-least-12-characters"
-npm.cmd start
-```
+1. Copy `.env.example` to `.env`.
+2. Set `SUPABASE_URL` (or `NEXT_PUBLIC_SUPABASE_URL`) to your project base URL (for example, `https://your-project-ref.supabase.co`) and configure `SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, or `NEXT_PUBLIC_SUPABASE_ANON_KEY` with a valid public client key.
+3. Start the server:
 
-Open `http://127.0.0.1:3000`. Donors can register with an email address or phone number; administrators sign in at `/admin`. The SQLite database is created at `data/vitalis.sqlite`.
+   ```powershell
+   npm.cmd start
+   ```
 
-The initial donor directory contains example profiles with `.test` email addresses, not real donors. Replace those profiles with verified, consented donor information before making the site available to the public. Donor contact details are intentionally visible to visitors.
+Open `http://127.0.0.1:3000`. `.env` is ignored by Git. The project URL and public client key are safe for browser use; keep `SUPABASE_SECRET_KEY` / `SUPABASE_SERVICE_ROLE_KEY` server-side only.
 
-For deployment, terminate HTTPS at a trusted proxy, set `NODE_ENV=production` so session cookies are marked `Secure`, set `APP_ORIGIN` to the exact public origin (for example, `https://blood.example.com`), restrict network access appropriately, and protect/backup the database. Configure the admin credentials through environment variables; no default admin account is created.
+## Donor privacy
+
+Public search returns only profiles that are both verified and explicitly opted into public listing. The public search RPC returns a maximum of 100 matches and does not expose donor email addresses. Phone numbers are shown only for donors who consented to public listing. Analytics count only verified, publicly listed profiles.
