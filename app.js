@@ -5,7 +5,8 @@ let adminDonors = [];
 let ownDonor = null;
 let requests = [];
 let adminRequests = [];
-let statistics = { total_donors: 0, ready_donors: 0, resting_donors: 0, ready_by_blood_group: {} };
+let statistics = null;
+let publicRequestsError = null;
 let user = null;
 let client = null;
 let searchGeneration = 0;
@@ -89,7 +90,7 @@ async function api(url, options = {}) {
   }
   if (url === "/api/requests" && method === "GET") {
     const rows = unwrap(await client.from("blood_requests").select("*").eq("status", "open")
-      .order("created_at", { ascending: false }).limit(10));
+      .order("created_at", { ascending: false }));
     return rows.map(requestRecord);
   }
   if (url === "/api/admin/requests" && method === "GET") {
@@ -276,7 +277,7 @@ async function renderCards() {
     const [homeMatches, directoryMatches] = await Promise.all([api(homeQuery), api(directoryQuery)]);
     if (generation !== searchGeneration) return;
     $("homecards").innerHTML = homeMatches.length
-      ? homeMatches.slice(0, 3).map(donorCard).join("")
+      ? homeMatches.map(donorCard).join("")
       : "<p>No donors found. Try a nearby city.</p>";
     const sort = $("sort").value;
     if (sort === "ready") directoryMatches.sort((a, b) => Number(donorStatus(b).ready) - Number(donorStatus(a).ready));
@@ -294,31 +295,57 @@ async function renderCards() {
   }
 }
 function renderStats() {
+  if (!statistics) {
+    ["total", "ready", "resting", "cities", "itotal", "iready", "irest", "atotal", "aready", "arest"]
+      .forEach(id => { $(id).textContent = "—"; });
+    const unavailable = '<p class="request-load-error" role="alert">Availability statistics could not be loaded.</p>';
+    $("bars").innerHTML = unavailable;
+    $("home-bars").innerHTML = unavailable;
+    return;
+  }
   const total = Number(statistics?.total_donors || 0);
   const ready = Number(statistics?.ready_donors || 0);
   const resting = Number(statistics?.resting_donors || 0);
   [["total", total], ["ready", ready], ["itotal", total], ["iready", ready],
-    ["irest", resting], ["atotal", total], ["aready", ready], ["arest", resting]]
+    ["resting", resting], ["irest", resting], ["atotal", total], ["aready", ready], ["arest", resting]]
     .forEach(([id, value]) => { $(id).textContent = Number(value).toLocaleString(); });
   $("cities").textContent = Number(statistics?.listed_areas || 0).toLocaleString();
   const readyByGroup = statistics?.ready_by_blood_group || {};
   const counts = groups.map(group => [group, Number(readyByGroup[group] || 0)]);
   const maximum = Math.max(...counts.map(([, count]) => count), 1);
-  $("bars").innerHTML = counts.map(([group, count]) =>
+  const bars = counts.map(([group, count]) =>
     `<div class="bars"><strong style="color:var(--red)">${group}</strong><div class="track"><div class="fill" style="width:${count ? Math.max(8, count / maximum * 100) : 0}%"></div></div><span>${count}</span></div>`
   ).join("");
+  $("bars").innerHTML = bars;
+  $("home-bars").innerHTML = bars;
 }
 function renderAdmin() {
+  const total = adminDonors.length;
+  const ready = adminDonors.filter(donor => donorStatus(donor).ready).length;
+  const needsReview = adminDonors.filter(donor => !donor.verified).length;
+  $("atotal").textContent = total.toLocaleString();
+  $("aready").textContent = ready.toLocaleString();
+  $("arest").textContent = (total - ready).toLocaleString();
+  $("admin-review-count").textContent = needsReview.toLocaleString();
+
   const query = $("adminsearch").value.trim().toLowerCase();
   const matches = adminDonors.filter(donor =>
     `${donor.name} ${donor.city} ${donor.blood} ${donor.contact}`.toLowerCase().includes(query));
+  $("admin-donor-count").textContent = `${matches.length} donor${matches.length === 1 ? "" : "s"}`;
   $("rows").innerHTML = matches.map(donor => `<tr>
     <td>${escapeHtml(donor.name)}${donor.verified ? " ✓" : ""}<br><small>${escapeHtml(donor.contact)}</small></td>
     <td>${escapeHtml(donor.blood)}</td><td>${escapeHtml(donor.city)}</td>
     <td>${escapeHtml(dateLabel(donor.lastDonation))}</td><td>${statusBadge(donor)}</td>
     <td><button class="link" data-edit="${donor.id}" aria-label="Manage ${escapeHtml(donor.name)}">Manage</button></td>
-  </tr>`).join("");
+  </tr>`).join("") || '<tr><td class="admin-empty" colspan="6">No donors match this search.</td></tr>';
   renderAdminRequests();
+}
+function initializeAdminLink() {
+  const adminLink = document.createElement("a");
+  adminLink.href = "/admin/login";
+  adminLink.className = "admin-nav-link";
+  adminLink.textContent = "Admin portal";
+  $("nav").append(adminLink);
 }
 function renderAdminRequests() {
   let panel = $("requests-admin-panel");
@@ -331,8 +358,14 @@ function renderAdminRequests() {
         <div class="tablewrap"><table><thead><tr><th>Blood group</th><th>Location</th><th>Request details</th><th>Status</th><th>Actions</th></tr></thead><tbody id="request-rows"></tbody></table></div>
       </article>`);
     panel = $("requests-admin-panel");
+    panel.classList.add("admin-panel");
+    panel.querySelector("div").classList.add("admin-toolbar");
+    panel.querySelector("h2").insertAdjacentHTML("beforebegin", '<span class="admin-kicker">COMMUNITY NEEDS</span>');
     $("addrequest").addEventListener("click", addRequest);
   }
+  const openCount = adminRequests.filter(request => request.status === "open").length;
+  const requestTitle = panel.querySelector("h2");
+  requestTitle.innerHTML = `Urgent blood requests <span class="admin-open-count">${openCount} open</span>`;
   $("request-rows").innerHTML = adminRequests.map(request => `<tr>
     <td>${escapeHtml(request.blood)}</td><td>${escapeHtml(request.city)}</td>
     <td>${escapeHtml(request.note || "No details provided")}</td>
@@ -379,6 +412,40 @@ async function refreshDonors() {
   renderAll();
 }
 function renderPublicRequests() {
+  if (publicRequestsError) {
+    const message = escapeHtml(publicRequestsError.message || "Unknown error.");
+    const requestError = `<p class="request-load-error" role="alert">Could not load open blood requests. ${message}</p>`;
+    $("public-request-count").textContent = "—";
+    $("request-nav-count").textContent = "—";
+    $("header-request-count").textContent = "—";
+    $("dashboard-request-preview").innerHTML = requestError;
+    $("public-request-results").textContent = "";
+    $("public-request-list").innerHTML = requestError;
+    $("recent-activity").innerHTML = requestError;
+    let feed = $("request-feed");
+    if (!feed) {
+      document.querySelector(".urgent").insertAdjacentHTML("beforeend", '<div id="request-feed"></div>');
+      feed = $("request-feed");
+    }
+    feed.innerHTML = requestError;
+    return;
+  }
+  const bloodFilter = $("request-blood-filter")?.value || "";
+  const locationFilter = $("request-location-filter")?.value.trim().toLowerCase() || "";
+  const visibleRequests = requests.filter(request =>
+    (!bloodFilter || request.blood === bloodFilter) &&
+    (!locationFilter || request.city.toLowerCase().includes(locationFilter)));
+  $("public-request-count").textContent = requests.length.toLocaleString();
+  $("request-nav-count").textContent = requests.length.toLocaleString();
+  $("header-request-count").textContent = requests.length.toLocaleString();
+  $("dashboard-request-preview").innerHTML = requests.length
+    ? requests.slice(0, 3).map(publicRequestCard).join("")
+    : '<div class="empty-state">No open blood requests right now.</div>';
+  $("public-request-list").innerHTML = visibleRequests.map(publicRequestCard).join("")
+    || '<div class="empty-state">No open requests match these filters.</div>';
+  $("public-request-results").textContent =
+    `Showing ${visibleRequests.length} of ${requests.length} open request${requests.length === 1 ? "" : "s"}`;
+
   const urgent = document.querySelector(".urgent");
   if (!urgent) return;
   let feed = $("request-feed");
@@ -395,6 +462,77 @@ function renderPublicRequests() {
       ? requests.slice(0, 4).map(request => `<div class="activity"><strong>${escapeHtml(request.blood)} needed · ${escapeHtml(request.city)}</strong><small>${escapeHtml(request.status === "open" ? "Open request" : "Recently resolved")}</small></div>`).join("")
       : "<small>No recent blood requests.</small>";
   }
+}
+function publicRequestCard(request) {
+  const created = request.createdAt ? new Date(request.createdAt) : null;
+  const date = created && !Number.isNaN(created.getTime())
+    ? created.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" })
+    : "Recently posted";
+  return `<article class="public-request-card">
+    <div class="public-request-top"><span class="blood">${escapeHtml(request.blood)}</span><span class="request-open"><span aria-hidden="true"></span> Open</span></div>
+    <h3>${escapeHtml(request.blood)} blood needed</h3>
+    <p class="public-request-location">⌖ ${escapeHtml(request.city)}</p>
+    <p class="public-request-note">${escapeHtml(request.note || "Please contact local emergency services for immediate help.")}</p>
+    <small>Posted ${escapeHtml(date)}</small>
+  </article>`;
+}
+function initializePublicDashboard() {
+  const home = document.querySelector('[data-section="home"]');
+  home.querySelector(".hero").remove();
+  const stats = home.querySelector(".stats");
+  stats.classList.add("public-stats");
+  stats.innerHTML = `
+    <article class="public-stat"><span class="public-stat-icon">♥</span><div><strong id="total">—</strong><small>verified, public donors</small></div></article>
+    <article class="public-stat"><span class="public-stat-icon icon-green">✓</span><div><strong id="ready">—</strong><small>ready to donate</small></div></article>
+    <article class="public-stat"><span class="public-stat-icon icon-amber">◷</span><div><strong id="resting">—</strong><small>resting or unavailable</small></div></article>
+    <article class="public-stat"><span class="public-stat-icon icon-blue">⌖</span><div><strong id="cities">—</strong><small>areas represented</small></div></article>`;
+
+  const dashboardHeader = document.createElement("section");
+  dashboardHeader.className = "public-dashboard-header";
+  dashboardHeader.innerHTML = `
+    <div><span class="eyebrow">COMMUNITY BLOOD DASHBOARD</span><h1>Find help. Give hope.</h1>
+      <p>Explore verified donor availability and open blood requests in your community.</p><p id="dashboard-load-error" class="dashboard-load-error hidden" role="alert"></p></div>
+    <div class="dashboard-header-actions"><a class="btn outline" href="#requests" data-page="requests">View blood requests <span class="request-count-pill" id="header-request-count">0</span></a>
+      <button class="btn primary" type="button" data-action="register">＋ Become a donor</button></div>`;
+  home.insertBefore(dashboardHeader, stats);
+
+  const overview = document.createElement("section");
+  overview.className = "public-overview";
+  overview.innerHTML = `
+    <article class="panel public-chart-panel"><div class="public-section-heading"><div><span class="eyebrow">LIVE AVAILABILITY</span><h2>Ready donors by blood group</h2><p>Only verified profiles with public-listing consent are included.</p></div><a class="link" href="#impact" data-page="impact">Full impact →</a></div><div id="home-bars" class="public-bars"></div></article>
+    <article class="panel public-requests-preview"><div class="public-section-heading"><div><span class="eyebrow">COMMUNITY NEEDS</span><h2>Open blood requests</h2><p><strong id="public-request-count">0</strong> requests currently open</p></div><a class="link" href="#requests" data-page="requests">See all →</a></div><div id="dashboard-request-preview" class="public-request-preview-list"></div></article>`;
+  stats.insertAdjacentElement("afterend", overview);
+
+  const donorHeading = home.querySelector(".content .heading");
+  donorHeading.querySelector(".eyebrow").textContent = "PUBLIC DONOR DIRECTORY";
+  donorHeading.querySelector("h2").textContent = "Browse available donors";
+  donorHeading.querySelector("p").textContent = "Search verified community donors by blood group and location.";
+  donorHeading.querySelector("a").textContent = "Open full directory →";
+  donorHeading.querySelector("a").href = "#find";
+
+  const requestPage = document.createElement("section");
+  requestPage.className = "page public-requests-page";
+  requestPage.dataset.section = "requests";
+  requestPage.innerHTML = `
+    <div class="subhead"><span class="eyebrow">COMMUNITY NEEDS</span><h1>Open blood requests</h1><p>Browse current requests shared with the public. For emergencies, contact local emergency services or a hospital.</p></div>
+    <div class="public-request-filters"><label class="field">Blood group<select id="request-blood-filter"><option value="">All blood groups</option></select></label><label class="field">City or area<input id="request-location-filter" placeholder="Filter by city or neighborhood"></label><span id="public-request-results" aria-live="polite"></span></div>
+    <div id="public-request-list" class="public-request-list" aria-live="polite"></div>`;
+  document.querySelector('[data-section="impact"]').before(requestPage);
+
+  const homeLink = $("nav").querySelector('[data-page="home"]');
+  homeLink.textContent = "Dashboard";
+  const requestsLink = document.createElement("a");
+  requestsLink.href = "#requests";
+  requestsLink.dataset.page = "requests";
+  requestsLink.innerHTML = 'Blood requests <span class="request-nav-pill" id="request-nav-count">0</span>';
+  $("nav").insertBefore(requestsLink, $("nav").querySelector('[data-page="impact"]'));
+  document.querySelector("footer .footrow > span:last-child")
+    .insertAdjacentHTML("beforeend", '<a href="#requests" data-page="requests">Blood requests</a>');
+
+  $("request-blood-filter").innerHTML = '<option value="">All blood groups</option>' +
+    groups.map(group => `<option value="${group}">${group}</option>`).join("");
+  $("request-blood-filter").addEventListener("change", renderPublicRequests);
+  $("request-location-filter").addEventListener("input", renderPublicRequests);
 }
 async function loadAdminRequests() {
   adminRequests = await api("/api/admin/requests");
@@ -425,6 +563,8 @@ function openModal(mode) {
   modalMode = mode;
   const isRegister = mode === "register";
   const isAdmin = mode === "admin";
+  $("backdrop").classList.toggle("admin-login-backdrop", isAdmin);
+  $("backdrop").querySelector(".modal").classList.toggle("admin-login-modal", isAdmin);
   $("mode-label").textContent = isRegister ? "Join our community" : isAdmin ? "Administrator access" : "Welcome back";
   $("modaltitle").textContent = isRegister ? "Become a donor" : isAdmin ? "Admin log in" : "Log in";
   $("modaldesc").textContent = isRegister ? "A few details are all it takes to help someone find you."
@@ -456,19 +596,15 @@ function showError(message) {
   $("error").classList.remove("hidden");
 }
 function navigate(name) {
+  if (name === "admin") {
+    window.location.assign("/admin");
+    return;
+  }
   if (name === "dashboard" && user?.role !== "donor") {
     openModal("login");
     return;
   }
-  if (name === "admin") {
-    if (user?.role !== "admin") {
-      openModal("admin");
-      return;
-    }
-    history.pushState({}, "", "/admin");
-  } else {
-    history.pushState({}, "", `#${name}`);
-  }
+  history.pushState({}, "", `#${name}`);
   setPage(name);
 }
 async function submitAuth(event) {
@@ -510,13 +646,12 @@ async function submitAuth(event) {
       });
       user = result.user;
       closeModal();
-      await refreshDonors();
       if (user.role === "admin") {
-        history.pushState({}, "", "/admin");
-        setPage("admin");
-      } else {
-        navigate("dashboard");
+        window.location.assign("/admin");
+        return;
       }
+      await refreshDonors();
+      navigate("dashboard");
       toast(`Welcome back, ${user.name.split(/\s+/)[0]}!`);
     }
   } catch (error) {
@@ -743,8 +878,12 @@ $("logout-action").addEventListener("click", async () => {
 window.addEventListener("popstate", () => routeFromLocation());
 window.addEventListener("hashchange", () => routeFromLocation());
 function routeFromLocation() {
-  const route = location.pathname === "/admin" || location.hash === "#admin" ? "admin"
-    : ["find", "impact", "dashboard"].includes(location.hash.slice(1)) ? location.hash.slice(1) : "home";
+  if (location.hash === "#admin") {
+    location.replace("/admin");
+    return;
+  }
+  const route = ["find", "impact", "dashboard", "requests"].includes(location.hash.slice(1))
+    ? location.hash.slice(1) : "home";
   if (route === "admin" && user?.role !== "admin") {
     openModal("admin");
     setPage("home");
@@ -757,28 +896,76 @@ function routeFromLocation() {
   }
   setPage(route);
 }
+initializePublicDashboard();
+initializeAdminLink();
 async function start() {
   try {
     await initializeSupabase();
     const identity = await api("/api/me");
     user = identity.user;
-    const [donorList, requestList, donorStats] = await Promise.all([
+    if (user?.role === "admin") {
+      window.location.replace("/admin");
+      return;
+    }
+    routeFromLocation();
+    const [donorResult, requestResult, statsResult] = await Promise.allSettled([
       api("/api/donors"), api("/api/requests"), api("/api/stats")
     ]);
-    donors = donorList;
-    requests = requestList;
-    statistics = donorStats;
-    adminDonors = user?.role === "admin" ? await api("/api/admin/donors") : [];
-    ownDonor = user?.role === "donor" ? await api("/api/profile") : null;
+    const loadErrors = [];
+    if (donorResult.status === "fulfilled") {
+      donors = donorResult.value;
+    } else {
+      loadErrors.push(`Donor directory: ${donorResult.reason.message || "Unknown error."}`);
+    }
+    if (requestResult.status === "fulfilled") {
+      requests = requestResult.value;
+      publicRequestsError = null;
+    } else {
+      publicRequestsError = requestResult.reason;
+      loadErrors.push(`Blood requests: ${requestResult.reason.message || "Unknown error."}`);
+    }
+    if (statsResult.status === "fulfilled") {
+      statistics = statsResult.value;
+    } else {
+      statistics = null;
+      loadErrors.push(`Availability statistics: ${statsResult.reason.message || "Unknown error."}`);
+    }
+    adminDonors = [];
+    ownDonor = null;
+    if (user?.role === "donor") {
+      try {
+        ownDonor = await api("/api/profile");
+      } catch (error) {
+        loadErrors.push(`Donor profile: ${error.message || "Unknown error."}`);
+      }
+    }
     renderAll();
     routeFromLocation();
+    if (loadErrors.length) {
+      $("dashboard-load-error").textContent = `Some dashboard data could not be loaded. ${loadErrors.join(" ")}`;
+      $("dashboard-load-error").classList.remove("hidden");
+    }
   } catch (error) {
     console.error(error);
-    $("homecards").innerHTML = `<p role="alert">Could not load the donor directory. ${escapeHtml(error.message)}</p>`;
+    const message = error.message || "Unknown error.";
+    $("homecards").innerHTML = `<p role="alert">Could not load the donor directory. ${escapeHtml(message)}</p>`;
+    $("dashboard-load-error").textContent = `Dashboard data could not be loaded: ${message}`;
+    $("dashboard-load-error").classList.remove("hidden");
+    publicRequestsError = error;
+    statistics = null;
+    renderStats();
+    renderPublicRequests();
   }
 }
 async function refreshPublicRequests() {
-  requests = await api("/api/requests");
+  try {
+    requests = await api("/api/requests");
+    publicRequestsError = null;
+  } catch (error) {
+    publicRequestsError = error;
+    renderPublicRequests();
+    throw error;
+  }
   renderPublicRequests();
 }
 start();

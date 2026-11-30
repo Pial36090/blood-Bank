@@ -30,6 +30,14 @@ The website uses Supabase Auth and Postgres for donor accounts, public donor sea
 
 The `donors` table uses `location`, `is_manual_available`, and a protected `role` column. A donor must consent to public listing during registration, and an admin must verify the profile before it appears in public search. The admin dashboard can invite, edit, verify, and delete donor accounts. Invitations require `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`) in the server environment; the app verifies the caller's admin role before using it. Admin-only operations and public visibility are enforced by database policies, not just by the UI.
 
+## Public visitor dashboard
+
+The public home page is a community dashboard with donor availability totals, a ready-donor breakdown by blood group, donor search, and a preview of open blood requests. Visitors can open the full request list at `/#requests` and filter it by blood group and city/area. Only open requests are public; managing requests requires admin access. Donor totals and search results include only verified profiles that opted into public listing. The donor search RPC returns at most 100 matches per query.
+
+## Administrator portal
+
+Open `/admin/login` (or `/admin`) for the separate administrator sign-in page and dashboard. Sign-in requires both the Supabase Auth `app_metadata.role = 'admin'` claim and the matching `public.donors.role = 'admin'` profile role. After signing in, administrators can review donor eligibility and verification, edit donor profile/listing details, invite donors, and manage urgent blood requests. The portal uses the same Supabase RLS policies as the public app; never grant admin by editing user-controlled `user_metadata`.
+
 ## Run locally
 
 Requires Node.js 22.13 or newer.

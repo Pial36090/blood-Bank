@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#a91f32">
+  <meta name="description" content="Authorized Vitalis Blood Bank administration portal.">
+  <title>Vitalis Admin</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/admin.css">
+</head>
+<body>
+  <a id="skip-link" class="skip-link" href="#login-view">Skip to content</a>
+
+  <main id="login-view" class="auth-screen" tabindex="-1">
+    <aside class="auth-brand">
+      <a class="brand" href="/" aria-label="Vitalis home"><span class="brand-mark">♥</span> vitalis<b>.</b></a>
+      <div class="auth-brand-copy">
+        <span class="eyebrow">SECURE ADMINISTRATION</span>
+        <h1>Care for the people who care for others.</h1>
+        <p>Manage donor profiles, check eligibility, and keep urgent requests moving.</p>
+      </div>
+      <div class="auth-brand-footer"><span class="pulse-dot"></span> Vitalis administration portal</div>
+    </aside>
+    <section class="auth-main" aria-labelledby="login-title">
+      <a class="back-link" href="/">← Back to the public website</a>
+      <article class="auth-card">
+        <span class="auth-emblem" aria-hidden="true">✚</span>
+        <span class="eyebrow">AUTHORIZED PERSONNEL ONLY</span>
+        <h2 id="login-title">Administrator sign in</h2>
+        <p class="auth-intro">Sign in using the email and password for your authorized admin account.</p>
+        <form id="admin-login-form" class="form">
+          <label class="field">Email address
+            <input name="email" type="email" autocomplete="username" required>
+          </label>
+          <label class="field">Password
+            <input name="password" type="password" autocomplete="current-password" required>
+          </label>
+          <p id="login-error" class="form-message hidden" role="alert"></p>
+          <button id="login-submit" class="button button-primary" type="submit">Sign in securely <span aria-hidden="true">→</span></button>
+        </form>
+        <p class="security-note"><span aria-hidden="true">▣</span> Access is checked against your Supabase admin role.</p>
+      </article>
+      <p class="auth-footnote">For donor support, return to the <a href="/">public website</a>.</p>
+    </section>
+  </main>
+
+  <div id="admin-app" class="admin-shell hidden">
+    <aside class="sidebar" aria-label="Admin navigation">
+      <a class="brand sidebar-brand" href="/" aria-label="Vitalis home"><span class="brand-mark">♥</span> vitalis<b>.</b><span class="brand-tag">ADMIN</span></a>
+      <span class="nav-caption">WORKSPACE</span>
+      <nav class="side-nav">
+        <button class="side-link active" type="button" data-view="overview"><span aria-hidden="true">▦</span> Overview</button>
+        <button class="side-link" type="button" data-view="donors"><span aria-hidden="true">♧</span> Donors</button>
+        <button class="side-link" type="button" data-view="requests"><span aria-hidden="true">＋</span> Blood requests</button>
+      </nav>
+      <div class="sidebar-bottom">
+        <div class="sidebar-help"><span class="help-icon">i</span><div><strong>Keep it safe</strong><small>Only share donor details with authorized staff.</small></div></div>
+        <a class="public-link" href="/">↗ View public website</a>
+        <button id="logout-button" class="logout-button" type="button">↪ Sign out</button>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <div class="mobile-brand"><a class="brand" href="/">♥ vitalis<b>.</b></a><span>ADMIN</span></div>
+        <div class="topbar-spacer"></div>
+        <a class="top-public-link" href="/">View public site ↗</a>
+        <div class="admin-identity"><span class="identity-avatar" aria-hidden="true">A</span><div><strong id="admin-name">Administrator</strong><small id="admin-email"></small></div></div>
+        <button id="mobile-logout" class="mobile-logout" type="button" aria-label="Sign out">↪</button>
+      </header>
+
+      <main id="dashboard-main" class="main-content" tabindex="-1">
+        <section class="admin-view active" data-panel="overview">
+          <div class="page-heading">
+            <div><span class="eyebrow">VITALIS ADMINISTRATION</span><h1>Overview</h1><p>A live snapshot of donors and community requests.</p></div>
+            <span class="session-pill"><span class="pulse-dot"></span> Secure session</span>
+          </div>
+          <div class="metric-grid">
+            <article class="metric-card"><span class="metric-icon metric-red" aria-hidden="true">♧</span><span class="metric-label">Donor accounts</span><strong id="metric-total">—</strong><small>Registered donor profiles</small></article>
+            <article class="metric-card"><span class="metric-icon metric-green" aria-hidden="true">✓</span><span class="metric-label">Ready to donate</span><strong id="metric-ready">—</strong><small>Eligible and available now</small></article>
+            <article class="metric-card"><span class="metric-icon metric-amber" aria-hidden="true">◷</span><span class="metric-label">Resting or unavailable</span><strong id="metric-resting">—</strong><small>Resting or manually unavailable</small></article>
+            <article class="metric-card"><span class="metric-icon metric-purple" aria-hidden="true">!</span><span class="metric-label">Needs verification</span><strong id="metric-review">—</strong><small>Review before public listing</small></article>
+          </div>
+          <div class="overview-grid">
+            <article class="surface chart-panel">
+              <div class="section-heading"><div><span class="eyebrow">DONOR AVAILABILITY</span><h2>Ready by blood group</h2></div><button class="text-button" type="button" data-view="donors">Manage donors →</button></div>
+              <div id="blood-chart" class="blood-chart" aria-label="Ready donors by blood group"></div>
+            </article>
+            <article class="surface activity-panel">
+              <div class="section-heading"><div><span class="eyebrow">LATEST UPDATES</span><h2>Recent activity</h2></div></div>
+              <div id="activity-list" class="activity-list"></div>
+            </article>
+          </div>
+          <article class="surface overview-requests">
+            <div class="section-heading"><div><span class="eyebrow">COMMUNITY NEEDS</span><h2>Open blood requests</h2><p>Urgent requests currently visible to the community.</p></div><button class="button button-primary button-small" type="button" data-view="requests">Manage requests →</button></div>
+            <div id="overview-request-list" class="request-preview"></div>
+          </article>
+        </section>
+
+        <section class="admin-view" data-panel="donors">
+          <div class="page-heading">
+            <div><span class="eyebrow">MEMBER DIRECTORY</span><h1>Donor management</h1><p>Review profiles, eligibility, and public listing permissions.</p></div>
+            <button id="invite-donor-open" class="button button-primary" type="button">＋ Invite donor</button>
+          </div>
+          <article class="surface data-panel">
+            <div class="table-toolbar"><div><h2>All donor accounts</h2><span id="donor-result-count" class="result-count"></span></div><label class="search-box"><span aria-hidden="true">⌕</span><input id="donor-search" type="search" placeholder="Search name, blood group, location" aria-label="Search donors"></label></div>
+            <div class="table-scroll"><table><thead><tr><th>Donor</th><th>Blood group</th><th>Location</th><th>Last donation</th><th>Availability</th><th>Verification</th><th>Public listing</th><th>Actions</th></tr></thead><tbody id="donor-rows"></tbody></table></div>
+          </article>
+        </section>
+
+        <section class="admin-view" data-panel="requests">
+          <div class="page-heading">
+            <div><span class="eyebrow">COMMUNITY NEEDS</span><h1>Blood requests</h1><p>Post urgent needs and update or resolve existing requests.</p></div>
+            <button id="add-request-open" class="button button-primary" type="button">＋ Post a request</button>
+          </div>
+          <article class="surface data-panel">
+            <div class="table-toolbar"><div><h2>Request board</h2><span class="result-count">Public requests and their current status</span></div></div>
+            <div class="table-scroll"><table><thead><tr><th>Blood group</th><th>Location</th><th>Details</th><th>Posted</th><th>Status</th><th>Actions</th></tr></thead><tbody id="request-rows"></tbody></table></div>
+          </article>
+        </section>
+        <p id="dashboard-error" class="dashboard-error hidden" role="alert"></p>
+      </main>
+    </div>
+  </div>
+
+  <dialog id="donor-dialog" class="editor-dialog">
+    <form id="donor-form" method="dialog">
+      <div class="dialog-heading"><div><span class="eyebrow" id="donor-dialog-kicker">DONOR PROFILE</span><h2 id="donor-dialog-title">Edit donor</h2></div><button class="icon-button" type="button" data-close-dialog="donor-dialog" aria-label="Close dialog">×</button></div>
+      <input type="hidden" name="id">
+      <label id="invite-email-field" class="field hidden">Email address for invitation<input name="email" type="email" autocomplete="email"></label>
+      <label class="field">Full name<input name="name" required minlength="2" maxlength="100"></label>
+      <div class="form-row"><label class="field">Blood group<select name="blood" required><option value="">Select</option><option>A+</option><option>A-</option><option>B+</option><option>B-</option><option>O+</option><option>O-</option><option>AB+</option><option>AB-</option></select></label><label class="field">Phone<input name="phone" type="tel" maxlength="30"></label></div>
+      <label class="field">City or area<input name="city" required minlength="2" maxlength="120"></label>
+      <label class="field">Last donation date<input name="lastDonation" type="date"></label>
+      <div class="toggle-grid">
+        <label class="check-field"><input name="available" type="checkbox" checked><span>Available for contact</span></label>
+        <label class="check-field"><input name="publiclyListed" type="checkbox"><span>Consented to public listing</span></label>
+        <label class="check-field"><input name="verified" type="checkbox"><span>Verified account</span></label>
+      </div>
+      <p class="form-note">Only enable public listing when the donor has explicitly consented to sharing their profile and contact details.</p>
+      <p id="donor-form-error" class="form-message hidden" role="alert"></p>
+      <div class="dialog-actions"><button class="button button-quiet" type="button" data-close-dialog="donor-dialog">Cancel</button><button id="donor-save" class="button button-primary" type="submit">Save changes</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="request-dialog" class="editor-dialog">
+    <form id="request-form" method="dialog">
+      <div class="dialog-heading"><div><span class="eyebrow">COMMUNITY NEED</span><h2 id="request-dialog-title">Post blood request</h2></div><button class="icon-button" type="button" data-close-dialog="request-dialog" aria-label="Close dialog">×</button></div>
+      <input type="hidden" name="id">
+      <label class="field">Blood group<select name="blood" required><option value="">Select</option><option>A+</option><option>A-</option><option>B+</option><option>B-</option><option>O+</option><option>O-</option><option>AB+</option><option>AB-</option></select></label>
+      <label class="field">City or area<input name="city" required minlength="2" maxlength="120"></label>
+      <label class="field">Request details<textarea name="note" rows="3" maxlength="500" placeholder="Do not include patient-identifying information."></textarea></label>
+      <p id="request-form-error" class="form-message hidden" role="alert"></p>
+      <div class="dialog-actions"><button class="button button-quiet" type="button" data-close-dialog="request-dialog">Cancel</button><button id="request-save" class="button button-primary" type="submit">Post request</button></div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="/admin.js" defer></script>
+</body>
+</html>

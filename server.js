@@ -125,6 +125,23 @@ async function createAdminDonorInvite(request, response) {
     return send(response, 403, { error: "Administrator access required." });
   }
 
+  const profileUrl = new URL("/rest/v1/donors", projectUrl);
+  profileUrl.searchParams.set("select", "role");
+  profileUrl.searchParams.set("id", `eq.${authUser.id}`);
+  const profileResponse = await fetch(profileUrl, {
+    headers: { apikey: publicKey, Authorization: `Bearer ${accessToken}` }
+  });
+  if (profileResponse.status === 401) {
+    return send(response, 401, { error: "Administrator session is invalid or expired." });
+  }
+  if (!profileResponse.ok) {
+    return send(response, 502, { error: "Could not verify the administrator profile with Supabase." });
+  }
+  const profiles = await profileResponse.json();
+  if (!Array.isArray(profiles) || profiles.length !== 1 || profiles[0].role !== "admin") {
+    return send(response, 403, { error: "Administrator access required." });
+  }
+
   const inviteUrl = new URL(`${projectUrl}/auth/v1/invite`);
   if (process.env.APP_ORIGIN) inviteUrl.searchParams.set("redirect_to", process.env.APP_ORIGIN);
   const inviteResponse = await fetch(inviteUrl, {
@@ -185,9 +202,10 @@ const server = http.createServer(async (request, response) => {
     return send(response, 405, { error: "Method not allowed." });
   }
 
-  const pathname = url.pathname === "/" || url.pathname === "/admin" || url.pathname === "/admin/"
+  const adminRoutes = new Set(["/admin", "/admin/", "/admin/login", "/admin/login/"]);
+  const pathname = url.pathname === "/"
     ? "/index.html"
-    : url.pathname;
+    : adminRoutes.has(url.pathname) ? "/admin.html" : url.pathname;
   let filename;
   try {
     filename = path.resolve(root, `.${decodeURIComponent(pathname)}`);
