@@ -9,6 +9,7 @@ let statistics = null;
 let publicRequestsError = null;
 let user = null;
 let client = null;
+let demoMode = new URLSearchParams(location.search).get("demo") === "1";
 let searchGeneration = 0;
 let modalMode = "register";
 let modalOpener = null;
@@ -52,6 +53,10 @@ function requestRecord(row) {
   };
 }
 async function initializeSupabase() {
+  if (demoMode) {
+    if (!window.VITALIS_DEMO_DATA) throw new Error("Demo data did not load. Reload the page or disable demo mode.");
+    return;
+  }
   const response = await fetch("/api/config", { cache: "no-store" });
   const config = await response.json();
   if (!response.ok) throw new Error(config.error || `Configuration request failed (${response.status}).`);
@@ -61,6 +66,7 @@ async function initializeSupabase() {
 async function api(url, options = {}) {
   const method = options.method || "GET";
   const body = options.body ? JSON.parse(options.body) : {};
+  if (demoMode) return demoApi(url, method, body);
   if (url === "/api/me") {
     const result = unwrap(await client.auth.getSession());
     return { user: appUser(result.session?.user) };
@@ -213,6 +219,43 @@ async function api(url, options = {}) {
   }
   throw new Error(`Unsupported request: ${method} ${url}`);
 }
+function demoApi(url, method, body) {
+  const demo = window.VITALIS_DEMO_DATA;
+  if (url === "/api/me" && method === "GET") return { user: null };
+  const parsedUrl = new URL(url, location.origin);
+  if (parsedUrl.pathname === "/api/donors" && method === "GET") {
+    const blood = parsedUrl.searchParams.get("blood");
+    const city = (parsedUrl.searchParams.get("city") || "").trim().toLowerCase();
+    return demo.donors.filter(donor =>
+      (!blood || donor.blood === blood) &&
+      (!city || donor.city.toLowerCase().includes(city))
+    ).map(donor => ({ ...donor }));
+  }
+  if (url === "/api/stats" && method === "GET") {
+    const readyDonors = demo.donors.filter(donor => donorStatus(donor).ready);
+    const readyByBloodGroup = readyDonors.reduce((counts, donor) => {
+      counts[donor.blood] = (counts[donor.blood] || 0) + 1;
+      return counts;
+    }, {});
+    return {
+      total_donors: demo.donors.length,
+      ready_donors: readyDonors.length,
+      resting_donors: demo.donors.length - readyDonors.length,
+      listed_areas: new Set(demo.donors.map(donor => donor.city)).size,
+      ready_by_blood_group: readyByBloodGroup
+    };
+  }
+  if (url === "/api/requests" && method === "GET") {
+    return demo.requests.filter(request => request.status === "open").map(request => ({ ...request }));
+  }
+  if (url === "/api/admin/requests" && method === "GET") {
+    return demo.requests.map(request => ({ ...request }));
+  }
+  if (url === "/api/register" || url === "/api/login" || url === "/api/admin/login") {
+    throw new Error("Sign-up and login are disabled in demo mode. Remove ?demo=1 to use Supabase authentication.");
+  }
+  throw new Error(`This action is unavailable in read-only demo mode: ${method} ${url}`);
+}
 function escapeHtml(value = "") {
   return String(value).replace(/[&<>"']/g, character => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
@@ -258,7 +301,9 @@ function contactHref(contact) {
 function donorCard(donor) {
   const status = donorStatus(donor);
   const daysLabel = status.days === null ? "First donation" : `${status.days} days ago`;
-  const contact = donor.contact
+  const contact = demoMode
+    ? '<span class="contact demo-contact">Demo contact unavailable</span>'
+    : donor.contact
     ? `<button class="contact" data-contact="${escapeHtml(donor.id)}">Show contact ↗</button>`
     : '<span class="contact">Phone not shared</span>';
   return `<article class="card">
@@ -341,6 +386,7 @@ function renderAdmin() {
   renderAdminRequests();
 }
 function initializeAdminLink() {
+  if (demoMode) return;
   const adminLink = document.createElement("a");
   adminLink.href = "/admin/login";
   adminLink.className = "admin-nav-link";
@@ -491,7 +537,9 @@ function initializePublicDashboard() {
   dashboardHeader.className = "public-dashboard-header";
   dashboardHeader.innerHTML = `
     <div><span class="eyebrow">COMMUNITY BLOOD DASHBOARD</span><h1>Find help. Give hope.</h1>
-      <p>Explore verified donor availability and open blood requests in your community.</p><p id="dashboard-load-error" class="dashboard-load-error hidden" role="alert"></p></div>
+      <p>Explore verified donor availability and open blood requests in your community.</p>
+      ${demoMode ? '<p class="demo-banner" role="note">DEMO DATA — fictional donors and requests for local preview only. No real contacts or emergencies.</p>' : ""}
+      <p id="dashboard-load-error" class="dashboard-load-error hidden" role="alert"></p></div>
     <div class="dashboard-header-actions"><a class="btn outline" href="#requests" data-page="requests">View blood requests <span class="request-count-pill" id="header-request-count">0</span></a>
       <button class="btn primary" type="button" data-action="register">＋ Become a donor</button></div>`;
   home.insertBefore(dashboardHeader, stats);
@@ -559,6 +607,10 @@ function closeModal() {
   if (modalOpener?.isConnected) modalOpener.focus();
 }
 function openModal(mode) {
+  if (demoMode) {
+    toast("Demo mode is read-only. Authentication needs a configured Supabase project.");
+    return;
+  }
   if ($("backdrop").classList.contains("hidden")) modalOpener = document.activeElement;
   modalMode = mode;
   const isRegister = mode === "register";

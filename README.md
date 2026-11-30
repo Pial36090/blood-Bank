@@ -34,6 +34,8 @@ The `donors` table uses `location`, `is_manual_available`, and a protected `role
 
 The public home page is a community dashboard with donor availability totals, a ready-donor breakdown by blood group, donor search, and a preview of open blood requests. Visitors can open the full request list at `/#requests` and filter it by blood group and city/area. Only open requests are public; managing requests requires admin access. Donor totals and search results include only verified profiles that opted into public listing. The donor search RPC returns at most 100 matches per query.
 
+For a local, read-only preview that does not require the Supabase schema, open `http://127.0.0.1:3000/?demo=1`. It displays fictional donors and blood requests with an explicit demo warning; contact details are disabled, and sign-in, registration, and admin actions are unavailable. Remove `?demo=1` to connect to Supabase.
+
 ## Administrator portal
 
 Open `/admin/login` (or `/admin`) for the separate administrator sign-in page and dashboard. Sign-in requires both the Supabase Auth `app_metadata.role = 'admin'` claim and the matching `public.donors.role = 'admin'` profile role. After signing in, administrators can review donor eligibility and verification, edit donor profile/listing details, invite donors, and manage urgent blood requests. The portal uses the same Supabase RLS policies as the public app; never grant admin by editing user-controlled `user_metadata`.
