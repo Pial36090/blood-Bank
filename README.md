@@ -30,6 +30,8 @@ The website uses Supabase Auth and Postgres for donor accounts, public donor sea
 
 The `donors` table uses `location`, `is_manual_available`, and a protected `role` column. A donor must consent to public listing during registration, and an admin must verify the profile before it appears in public search. The admin dashboard can invite, edit, verify, and delete donor accounts. Invitations require `SUPABASE_SECRET_KEY` (or `SUPABASE_SERVICE_ROLE_KEY`) in the server environment; the app verifies the caller's admin role before using it. Admin-only operations and public visibility are enforced by database policies, not just by the UI.
 
+Donors can optionally upload a JPEG, PNG, or PDF ID card (up to 5 MB) during registration or later from their profile. The Node.js server verifies the donor session and saves the file under the donor's account ID outside the public website directory. Set `ID_CARD_STORAGE_DIR` to a private, persistent directory on the Node host; by default, files go into a sibling `blood-bank-private-id-cards` directory. These files are not publicly served, and Cloudflare Workers cannot use this disk-storage endpoint. If email confirmation is enabled, donors upload the file after confirming their account and signing in.
+
 ## Public visitor dashboard
 
 The public home page is a community dashboard with donor availability totals, a ready-donor breakdown by blood group, donor search, and a preview of open blood requests. Visitors can open the full request list at `/#requests` and filter it by blood group and city/area. Only open requests are public; managing requests requires admin access. Donor totals and search results include only verified profiles that opted into public listing. The donor search RPC returns at most 100 matches per query.
@@ -45,7 +47,7 @@ Open `/admin/login` (or `/admin`) for the separate administrator sign-in page an
 Requires Node.js 22.13 or newer.
 
 1. Copy `.env.example` to `.env`.
-2. Set `SUPABASE_URL` (or `NEXT_PUBLIC_SUPABASE_URL`) to your project base URL (for example, `https://your-project-ref.supabase.co`) and configure `SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, or `NEXT_PUBLIC_SUPABASE_ANON_KEY` with a valid public client key.
+2. Set `SUPABASE_URL` (or `NEXT_PUBLIC_SUPABASE_URL`) to your project base URL (for example, `https://your-project-ref.supabase.co`) and configure `SUPABASE_PUBLISHABLE_KEY`, `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY`, or `NEXT_PUBLIC_SUPABASE_ANON_KEY` with a valid public client key. Optionally set `ID_CARD_STORAGE_DIR` to a private, persistent directory outside the website files.
 3. Start the server:
 
    ```powershell

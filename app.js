@@ -1,4 +1,6 @@
 const groups = ["A+", "A-", "B+", "B-", "O+", "O-", "AB+", "AB-"];
+const maxIdCardSize = 5 * 1024 * 1024;
+const allowedIdCardTypes = new Set(["image/jpeg", "image/png", "application/pdf"]);
 const $ = id => document.getElementById(id);
 let donors = [];
 let adminDonors = [];
@@ -18,6 +20,32 @@ let toastTimer;
 function unwrap(result) {
   if (result.error) throw new Error(result.error.message);
   return result.data;
+}
+function validateIdCard(file) {
+  if (!file.size) {
+    throw new Error("The ID card file is empty.");
+  }
+  if (!allowedIdCardTypes.has(file.type)) {
+    throw new Error("Choose a JPEG, PNG, or PDF ID card.");
+  }
+  if (file.size > maxIdCardSize) {
+    throw new Error("The ID card must be 5 MB or smaller.");
+  }
+}
+async function uploadIdCard(file, userId) {
+  validateIdCard(file);
+  const session = unwrap(await client.auth.getSession()).session;
+  if (!session?.access_token) throw new Error("Please sign in again before uploading your ID card.");
+  const response = await fetch("/api/profile/id-card", {
+    method: "PUT",
+    headers: {
+      Authorization: `Bearer ${session.access_token}`,
+      "Content-Type": file.type
+    },
+    body: file
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || `ID card upload failed (${response.status}).`);
 }
 function appUser(authUser) {
   if (!authUser) return null;
@@ -668,6 +696,9 @@ async function submitAuth(event) {
   $("error").classList.add("hidden");
   try {
     if (modalMode === "register") {
+      const idCard = data.get("idCard");
+      const hasIdCard = Boolean(idCard?.name);
+      if (hasIdCard) validateIdCard(idCard);
       const lastDonation = String(data.get("date") || "");
       const result = await api("/api/register", {
         method: "POST",
@@ -679,11 +710,33 @@ async function submitAuth(event) {
         })
       });
       user = result.session ? result.user : null;
-      closeModal();
       if (!result.session) {
-        toast("Check your email to confirm your account, then log in.");
+        if (hasIdCard) form.elements.idCard.value = "";
+        closeModal();
+        toast(hasIdCard
+          ? "Check your email to confirm your account. Then log in and upload your ID card from My profile."
+          : "Check your email to confirm your account, then log in.");
         return;
       }
+      if (hasIdCard) {
+        try {
+          await uploadIdCard(idCard, user.id);
+        } catch (error) {
+          closeModal();
+          navigate("dashboard");
+          $("id-card-status").classList.add("error");
+          $("id-card-status").textContent =
+            `Your profile was created, but the ID card upload failed: ${error.message} Select the file again to retry.`;
+          try {
+            await refreshDonors();
+          } catch (refreshError) {
+            console.error(refreshError);
+            $("id-card-status").textContent += ` Profile details could not refresh: ${refreshError.message}`;
+          }
+          return;
+        }
+      }
+      closeModal();
       await refreshDonors();
       navigate("dashboard");
       toast("Profile created. Thank you for joining!");
@@ -710,6 +763,29 @@ async function submitAuth(event) {
     showError(error.message);
   } finally {
     submit.disabled = false;
+  }
+}
+async function uploadProfileIdCard(event) {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const button = form.querySelector('button[type="submit"]');
+  const status = $("id-card-status");
+  status.classList.remove("error");
+  status.textContent = "";
+  button.disabled = true;
+  try {
+    if (!user?.id) throw new Error("Please sign in again before uploading your ID card.");
+    const file = form.elements.idCard.files[0];
+    if (!file) throw new Error("Choose an ID card file to upload.");
+    await uploadIdCard(file, user.id);
+    form.reset();
+    status.textContent = "ID card uploaded securely.";
+  } catch (error) {
+    console.error(error);
+    status.classList.add("error");
+    status.textContent = `Upload failed: ${error.message}`;
+  } finally {
+    button.disabled = false;
   }
 }
 async function updateAdminDonor(id) {
@@ -853,6 +929,7 @@ document.querySelector('[name="blood"]').innerHTML = '<option value="">Choose</o
 $("findbutton").addEventListener("click", renderCards);
 $("adminsearch").addEventListener("input", renderAdmin);
 $("authform").addEventListener("submit", submitAuth);
+$("id-card-form").addEventListener("submit", uploadProfileIdCard);
 $("close").addEventListener("click", closeModal);
 $("backdrop").addEventListener("click", event => { if (event.target.id === "backdrop") closeModal(); });
 document.addEventListener("keydown", event => {
