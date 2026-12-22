@@ -91,6 +91,26 @@ async function initializeSupabase() {
   if (!window.supabase?.createClient) throw new Error("Supabase client library did not load. Check your internet connection and reload.");
   client = window.supabase.createClient(config.url, config.publishableKey);
 }
+async function loadWebsiteSettings() {
+  if (demoMode) return;
+  try {
+    const settings = unwrap(await client.from("website_settings").select("key,value"));
+    const values = Object.fromEntries((settings || []).map(setting => [setting.key, setting.value]));
+    if (values.hero_title) $("public-hero-title").textContent = values.hero_title;
+    if (values.hero_copy) $("public-hero-copy").textContent = values.hero_copy;
+    if (values.impact_title) $("public-impact-title").textContent = values.impact_title;
+    if (values.impact_copy) $("public-impact-copy").textContent = values.impact_copy;
+    if (values.footer_copy) $("public-footer-copy").textContent = values.footer_copy;
+    const contact = $("public-contact-email");
+    if (values.contact_email) {
+      contact.textContent = values.contact_email;
+      contact.href = `mailto:${values.contact_email}`;
+      contact.classList.remove("hidden");
+    }
+  } catch (error) {
+    console.warn("Website settings could not be loaded.", error);
+  }
+}
 async function api(url, options = {}) {
   const method = options.method || "GET";
   const body = options.body ? JSON.parse(options.body) : {};
@@ -1030,6 +1050,7 @@ initializeAdminLink();
 async function start() {
   try {
     await initializeSupabase();
+    await loadWebsiteSettings();
     const identity = await api("/api/me");
     user = identity.user;
     if (user?.role === "admin") {

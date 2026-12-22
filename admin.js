@@ -136,6 +136,7 @@ async function showDashboard() {
   changeView("overview");
   try {
     await loadDashboard();
+    await loadWebsiteSettings();
   } catch (error) {
     report(error);
   }
@@ -159,7 +160,7 @@ function changeView(name) {
     panel.classList.toggle("active", panel.dataset.panel === name));
   document.querySelectorAll(".side-link").forEach(button =>
     button.classList.toggle("active", button.dataset.view === name));
-  const titles = { overview: "Overview", donors: "Donor management", requests: "Blood requests" };
+  const titles = { overview: "Overview", donors: "Donor management", requests: "Blood requests", content: "Website content" };
   document.title = `${titles[name] || "Admin"} · Vitalis Admin`;
   $("dashboard-main").scrollIntoView({ block: "start" });
 }
@@ -208,7 +209,9 @@ function renderOverview() {
 
 function renderDonors() {
   const query = $("donor-search").value.trim().toLowerCase();
+  const status = $("donor-status-filter").value;
   const matches = donors.filter(donor => donor.role === "donor" &&
+    (status === "all" || (status === "verified" ? donor.is_verified : !donor.is_verified)) &&
     `${donor.full_name} ${donor.phone} ${donor.blood_group} ${donor.location} ${donor.role}`
       .toLowerCase().includes(query));
   $("donor-result-count").textContent = `${matches.length} account${matches.length === 1 ? "" : "s"}`;
@@ -224,7 +227,7 @@ function renderDonors() {
       <td><span class="verify-tag ${donor.is_verified ? "yes" : "no"}">${donor.is_verified ? "Verified" : "Needs review"}</span></td>
       <td><span class="visibility-tag ${donor.publicly_listed ? "listed" : ""}">${donor.publicly_listed ? "Listed publicly" : "Private"}</span></td>
       <td><div class="row-actions">${canManage
-        ? `<button class="row-action" type="button" data-edit-donor="${escapeHtml(donor.id)}">Edit</button><button class="row-action danger" type="button" data-delete-donor="${escapeHtml(donor.id)}">Delete</button>`
+        ? `${donor.is_verified ? "" : `<button class="row-action" type="button" data-approve-donor="${escapeHtml(donor.id)}">Approve</button><button class="row-action danger" type="button" data-reject-donor="${escapeHtml(donor.id)}">Reject</button>`}<button class="row-action" type="button" data-edit-donor="${escapeHtml(donor.id)}">Edit</button><button class="row-action danger" type="button" data-delete-donor="${escapeHtml(donor.id)}">Delete</button>`
         : '<span class="verify-tag">Admin account</span>'}</div></td>
     </tr>`;
   }).join("") || '<tr><td class="empty-state" colspan="8">No donor accounts match this search.</td></tr>';
@@ -367,7 +370,19 @@ async function saveRequest(event) {
 }
 
 async function handleTableAction(target) {
-  if (target.dataset.editDonor) {
+  if (target.dataset.approveDonor || target.dataset.rejectDonor) {
+    const id = target.dataset.approveDonor || target.dataset.rejectDonor;
+    const approved = Boolean(target.dataset.approveDonor);
+    try {
+      const update = { is_verified: approved };
+      if (!approved) update.publicly_listed = false;
+      unwrap(await client.from("donors").update(update).eq("id", id));
+      await loadDashboard();
+      notify(approved ? "Registration approved." : "Registration rejected.");
+    } catch (error) {
+      report(error);
+    }
+  } else if (target.dataset.editDonor) {
     const donor = donors.find(item => item.id === target.dataset.editDonor);
     if (donor) openDonorDialog("edit", donor);
   } else if (target.dataset.deleteDonor) {
@@ -379,6 +394,33 @@ async function handleTableAction(target) {
       notify("Donor account deleted.");
     } catch (error) {
       report(error);
+    }
+
+    async function loadWebsiteSettings() {
+      const result = await client.from("website_settings").select("key,value").order("key");
+      const settings = unwrap(result) || [];
+      settings.forEach(setting => {
+        const field = $(`setting-${setting.key}`);
+        if (field) field.value = setting.value || "";
+      });
+    }
+
+    async function saveWebsiteSettings(event) {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const button = $("settings-save");
+      button.disabled = true;
+      try {
+        const rows = [...form.elements]
+          .filter(element => element.name)
+          .map(element => ({ key: element.name, value: element.value.trim(), updated_at: new Date().toISOString() }));
+        unwrap(await client.from("website_settings").upsert(rows, { onConflict: "key" }));
+        notify("Website content saved.");
+      } catch (error) {
+        report(error, "settings-form-error");
+      } finally {
+        button.disabled = false;
+      }
     }
   } else if (target.dataset.editRequest) {
     const request = requests.find(item => item.id === target.dataset.editRequest);
@@ -440,16 +482,18 @@ $("admin-login-form").addEventListener("submit", async event => {
 document.querySelectorAll("[data-view]").forEach(button =>
   button.addEventListener("click", () => changeView(button.dataset.view)));
 document.addEventListener("click", event => {
-  const action = event.target.closest("[data-edit-donor],[data-delete-donor],[data-edit-request],[data-toggle-request],[data-delete-request]");
+  const action = event.target.closest("[data-edit-donor],[data-delete-donor],[data-approve-donor],[data-reject-donor],[data-edit-request],[data-toggle-request],[data-delete-request]");
   if (action) handleTableAction(action);
   const closeButton = event.target.closest("[data-close-dialog]");
   if (closeButton) $(closeButton.dataset.closeDialog).close();
 });
 $("donor-search").addEventListener("input", renderDonors);
+$("donor-status-filter").addEventListener("change", renderDonors);
 $("invite-donor-open").addEventListener("click", () => openDonorDialog("invite"));
 $("donor-form").addEventListener("submit", saveDonor);
 $("add-request-open").addEventListener("click", () => openRequestDialog("create"));
 $("request-form").addEventListener("submit", saveRequest);
+$("website-settings-form").addEventListener("submit", saveWebsiteSettings);
 [$("logout-button"), $("mobile-logout")].forEach(button => button.addEventListener("click", async () => {
   try {
     unwrap(await client.auth.signOut());

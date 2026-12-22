@@ -55,6 +55,7 @@
         <button class="side-link active" type="button" data-view="overview"><span aria-hidden="true">▦</span> Overview</button>
         <button class="side-link" type="button" data-view="donors"><span aria-hidden="true">♧</span> Donors</button>
         <button class="side-link" type="button" data-view="requests"><span aria-hidden="true">＋</span> Blood requests</button>
+        <button class="side-link" type="button" data-view="content"><span aria-hidden="true">◇</span> Website content</button>
       </nav>
       <div class="sidebar-bottom">
         <div class="sidebar-help"><span class="help-icon">i</span><div><strong>Keep it safe</strong><small>Only share donor details with authorized staff.</small></div></div>
@@ -106,7 +107,7 @@
             <button id="invite-donor-open" class="button button-primary" type="button">＋ Invite donor</button>
           </div>
           <article class="surface data-panel">
-            <div class="table-toolbar"><div><h2>All donor accounts</h2><span id="donor-result-count" class="result-count"></span></div><label class="search-box"><span aria-hidden="true">⌕</span><input id="donor-search" type="search" placeholder="Search name, blood group, location" aria-label="Search donors"></label></div>
+            <div class="table-toolbar"><div><h2>All donor accounts</h2><span id="donor-result-count" class="result-count"></span></div><div style="display:flex;gap:8px;align-items:center"><label class="search-box"><span aria-hidden="true">⌕</span><input id="donor-search" type="search" placeholder="Search name, blood group, location" aria-label="Search donors"></label><select id="donor-status-filter" aria-label="Filter donor verification" style="height:38px;border:1px solid #ddd;border-radius:6px"><option value="all">All registrations</option><option value="pending">Pending verification</option><option value="verified">Verified</option></select></div></div>
             <div class="table-scroll"><table><thead><tr><th>Donor</th><th>Blood group</th><th>Location</th><th>Last donation</th><th>Availability</th><th>Verification</th><th>Public listing</th><th>Actions</th></tr></thead><tbody id="donor-rows"></tbody></table></div>
           </article>
         </section>
@@ -119,6 +120,23 @@
           <article class="surface data-panel">
             <div class="table-toolbar"><div><h2>Request board</h2><span class="result-count">Public requests and their current status</span></div></div>
             <div class="table-scroll"><table><thead><tr><th>Blood group</th><th>Location</th><th>Details</th><th>Posted</th><th>Status</th><th>Actions</th></tr></thead><tbody id="request-rows"></tbody></table></div>
+          </article>
+        </section>
+        <section class="admin-view" data-panel="content">
+          <div class="page-heading">
+            <div><span class="eyebrow">PUBLIC WEBSITE</span><h1>Website content</h1><p>Update the public homepage, impact, contact, and footer text.</p></div>
+          </div>
+          <article class="surface data-panel">
+            <form id="website-settings-form" class="form" style="padding:20px;max-width:760px">
+              <label class="field">Homepage title<input id="setting-hero_title" name="hero_title" maxlength="160"></label>
+              <label class="field">Homepage copy<textarea id="setting-hero_copy" name="hero_copy" rows="3" maxlength="500"></textarea></label>
+              <label class="field">Impact page title<input id="setting-impact_title" name="impact_title" maxlength="160"></label>
+              <label class="field">Impact page copy<textarea id="setting-impact_copy" name="impact_copy" rows="3" maxlength="500"></textarea></label>
+              <label class="field">Contact email<input id="setting-contact_email" name="contact_email" type="email" maxlength="254"></label>
+              <label class="field">Footer copy<textarea id="setting-footer_copy" name="footer_copy" rows="3" maxlength="500"></textarea></label>
+              <p id="settings-form-error" class="form-message hidden" role="alert"></p>
+              <div><button id="settings-save" class="button button-primary" type="submit">Save website content</button></div>
+            </form>
           </article>
         </section>
         <p id="dashboard-error" class="dashboard-error hidden" role="alert"></p>
